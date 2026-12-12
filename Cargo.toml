@@ -2,5 +2,13 @@
 name = "flade"
 version = "0.1.0"
 edition = "2024"
+description = "Fast FLAC decoder"
+license = "MIT"
+documentation = "https://docs.rs/flade"
+readme = "README.md"
+rust-version = "1.85"
+keywords = ["flac", "audio", "decoder", "codec"]
+categories = ["multimedia::audio", "multimedia::encoding"]
+exclude = [".cargo", ".local", "rustfmt.toml"]
 
 [dependencies]

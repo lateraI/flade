@@ -6,3 +6,10 @@ pub mod metadata;
 mod error;
 
 pub use error::FlacError;
+pub use frame::BlockingStrategy;
+pub use frame::ChannelAssignment;
+pub use frame::FrameHeader;
+pub use frame::parse_frame_header;
+pub use metadata::StreamInfo;
+pub use metadata::StreamMetadata;
+pub use metadata::parse_stream_metadata;

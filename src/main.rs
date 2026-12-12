@@ -3,9 +3,9 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use flade::frame::BlockingStrategy;
-use flade::frame::parse_frame_header;
-use flade::metadata::parse_stream_metadata;
+use flade::BlockingStrategy;
+use flade::parse_frame_header;
+use flade::parse_stream_metadata;
 
 fn main() -> ExitCode
 {

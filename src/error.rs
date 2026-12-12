@@ -3,8 +3,7 @@ use std::fmt::Display;
 use std::fmt::Formatter;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum FlacError
-{
+pub enum FlacError {
     UnexpectedEof,
     InvalidStreamMarker,
     InvalidMetadataBlock,
@@ -21,12 +20,9 @@ pub enum FlacError
     InvalidHeaderCrc,
 }
 
-impl Display for FlacError
-{
-    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result
-    {
-        let message = match self
-        {
+impl Display for FlacError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        let message = match self {
             Self::UnexpectedEof => "unexpected end of input",
             Self::InvalidStreamMarker => "invalid flac stream marker",
             Self::InvalidMetadataBlock => "invalid metadata block",

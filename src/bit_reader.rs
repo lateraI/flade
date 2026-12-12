@@ -30,6 +30,7 @@ impl<'a> BitReader<'a> {
         if count > self.remaining_bits() {
             return Err(FlacError::UnexpectedEof);
         }
+
         if count == 0 {
             return Ok(0);
         }

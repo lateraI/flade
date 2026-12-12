@@ -1,62 +1,65 @@
 use crate::FlacError;
 
-pub struct BitReader<'a>
-{
+pub struct BitReader<'a> {
     data: &'a [u8],
     bit_position: usize,
 }
 
-impl<'a> BitReader<'a>
-{
-    pub fn new(data: &'a [u8]) -> Self
-    {
+impl<'a> BitReader<'a> {
+    pub fn new(data: &'a [u8]) -> Self {
         Self {
             data,
             bit_position: 0,
         }
     }
 
-    pub fn bit_position(&self) -> usize
-    {
+    pub fn bit_position(&self) -> usize {
         self.bit_position
     }
 
-    fn remaining_bits(&self) -> usize
-    {
+    fn remaining_bits(&self) -> usize {
         self.data.len() * 8 - self.bit_position
     }
 
-    pub fn read_bits(&mut self, count: u32) -> Result<u32, FlacError>
-    {
-        if count > 32
-        {
+    pub fn read_bits(&mut self, count: u32) -> Result<u32, FlacError> {
+        if count > 32 {
             return Err(FlacError::InvalidReadSize);
         }
-        if count as usize > self.remaining_bits()
-        {
+
+        let count = count as usize;
+        if count > self.remaining_bits() {
             return Err(FlacError::UnexpectedEof);
         }
-        let mut value = 0u32;
-        for _ in 0..count
-        {
-            let byte = self.data[self.bit_position / 8];
-            let shift = 7 - (self.bit_position % 8);
-            value = (value << 1) | u32::from((byte >> shift) & 1);
-            self.bit_position += 1;
+        if count == 0 {
+            return Ok(0);
         }
+
+        let byte_offset = self.bit_position / 8;
+        let bit_offset = self.bit_position % 8;
+        let byte_count = (bit_offset + count).div_ceil(8);
+
+        let mut window = 0u64;
+        for index in 0..byte_count {
+            let byte = self.data[byte_offset + index];
+            window = (window << 8) | u64::from(byte);
+        }
+
+        let shift = byte_count * 8 - bit_offset - count;
+        let mask = (1u64 << count) - 1;
+        let value = ((window >> shift) & mask) as u32;
+
+        self.bit_position += count;
         Ok(value)
     }
 }
 
 #[cfg(test)]
-mod tests
-{
+mod tests {
     use super::BitReader;
     use crate::FlacError;
 
     #[test]
-    fn reads_values_across_byte_boundaries()
-    {
+    fn reads_values_across_byte_boundaries() {
         let data = [0xAB, 0xCD];
         let mut reader = BitReader::new(&data);
         assert_eq!(reader.read_bits(4), Ok(0xA));
@@ -66,8 +69,17 @@ mod tests
     }
 
     #[test]
-    fn reports_eof_and_invalid_width()
-    {
+    fn reads_full_word_across_bytes() {
+        let data = [0x12, 0x34, 0x56, 0x78, 0x9A];
+        let mut reader = BitReader::new(&data);
+
+        assert_eq!(reader.read_bits(4), Ok(0x1));
+        assert_eq!(reader.read_bits(32), Ok(0x2345_6789));
+        assert_eq!(reader.read_bits(4), Ok(0xA));
+    }
+
+    #[test]
+    fn reports_eof_and_invalid_width() {
         let data = [0xAA];
         let mut reader = BitReader::new(&data);
         assert_eq!(reader.read_bits(9), Err(FlacError::UnexpectedEof));

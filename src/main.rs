@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use flade::BlockingStrategy;
-use flade::parse_frame_header;
+use flade::decode_frame;
 use flade::parse_stream_metadata;
 
 fn main() -> ExitCode {
@@ -46,20 +46,30 @@ fn run() -> Result<(), Box<dyn Error>> {
     }
 
     if metadata.audio_offset < data.len() {
-        let header = parse_frame_header(&data[metadata.audio_offset..], stream_info)?;
+        let frame = decode_frame(&data[metadata.audio_offset..], stream_info)?;
+        let header = &frame.header;
         let blocking = match header.blocking_strategy {
             BlockingStrategy::Fixed => "fixed",
             BlockingStrategy::Variable => "variable",
         };
+        let peak = frame
+            .samples
+            .iter()
+            .flatten()
+            .map(|sample| i64::from(*sample).abs())
+            .max()
+            .unwrap_or(0);
 
         println!(
-            "first frame: {} strategy, block size {}, number {}, {} Hz, {} channel(s), {} bits",
+            "first frame: {} strategy, block size {}, number {}, {} Hz, {} channel(s), {} bits, {} bytes, peak {}",
             blocking,
             header.block_size,
             header.number,
             header.sample_rate,
             header.channel_assignment.channel_count(),
-            header.bits_per_sample
+            header.bits_per_sample,
+            frame.frame_length,
+            peak
         );
     }
     Ok(())

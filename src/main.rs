@@ -4,8 +4,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use flade::BlockingStrategy;
-use flade::decode_frame;
-use flade::parse_stream_metadata;
+use flade::Decoder;
 
 fn main() -> ExitCode {
     match run() {
@@ -30,8 +29,8 @@ fn run() -> Result<(), Box<dyn Error>> {
     };
 
     let data = fs::read(path)?;
-    let metadata = parse_stream_metadata(&data)?;
-    let stream_info = &metadata.stream_info;
+    let mut decoder = Decoder::new(&data)?;
+    let stream_info = decoder.stream_info();
 
     println!(
         "{} Hz, {} channel(s), {} bits, {} samples",
@@ -41,36 +40,46 @@ fn run() -> Result<(), Box<dyn Error>> {
         stream_info.total_samples
     );
 
+    let metadata = decoder.metadata();
     for block in &metadata.blocks {
         println!("{} block: {} bytes", block.block_type.name(), block.length);
     }
 
-    if metadata.audio_offset < data.len() {
-        let frame = decode_frame(&data[metadata.audio_offset..], stream_info)?;
-        let header = &frame.header;
-        let blocking = match header.blocking_strategy {
-            BlockingStrategy::Fixed => "fixed",
-            BlockingStrategy::Variable => "variable",
-        };
-        let peak = frame
-            .samples
-            .iter()
-            .flatten()
-            .map(|sample| i64::from(*sample).abs())
-            .max()
-            .unwrap_or(0);
+    let mut frame_count = 0u64;
+    let mut sample_count = 0u64;
+    let mut peak = 0i64;
 
-        println!(
-            "first frame: {} strategy, block size {}, number {}, {} Hz, {} channel(s), {} bits, {} bytes, peak {}",
-            blocking,
-            header.block_size,
-            header.number,
-            header.sample_rate,
-            header.channel_assignment.channel_count(),
-            header.bits_per_sample,
-            frame.frame_length,
-            peak
-        );
+    while let Some(frame) = decoder.next_frame()? {
+        if frame_count == 0 {
+            let header = &frame.header;
+            let blocking = match header.blocking_strategy {
+                BlockingStrategy::Fixed => "fixed",
+                BlockingStrategy::Variable => "variable",
+            };
+
+            println!(
+                "first frame: {} strategy, block size {}, number {}, {} Hz, {} channel(s), {} bits, {} bytes",
+                blocking,
+                header.block_size,
+                header.number,
+                header.sample_rate,
+                header.channel_assignment.channel_count(),
+                header.bits_per_sample,
+                frame.frame_length
+            );
+        }
+
+        frame_count += 1;
+        sample_count += u64::from(frame.header.block_size);
+        for sample in frame.samples.iter().flatten() {
+            peak = peak.max(i64::from(*sample).abs());
+        }
     }
+
+    println!(
+        "decoded {} frame(s), {} sample(s) per channel, peak {}",
+        frame_count, sample_count, peak
+    );
+
     Ok(())
 }

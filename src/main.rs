@@ -41,6 +41,10 @@ fn run() -> Result<(), Box<dyn Error>> {
         stream_info.total_samples
     );
 
+    for block in &metadata.blocks {
+        println!("{} block: {} bytes", block.block_type.name(), block.length);
+    }
+
     if metadata.audio_offset < data.len() {
         let header = parse_frame_header(&data[metadata.audio_offset..], stream_info)?;
         let blocking = match header.blocking_strategy {

@@ -64,9 +64,44 @@ impl StreamInfo {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MetadataBlockType {
+    StreamInfo,
+    Padding,
+    Application,
+    SeekTable,
+    VorbisComment,
+    CueSheet,
+    Picture,
+    Unknown(u8),
+}
+
+impl MetadataBlockType {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::StreamInfo => "STREAMINFO",
+            Self::Padding => "PADDING",
+            Self::Application => "APPLICATION",
+            Self::SeekTable => "SEEKTABLE",
+            Self::VorbisComment => "VORBIS_COMMENT",
+            Self::CueSheet => "CUESHEET",
+            Self::Picture => "PICTURE",
+            Self::Unknown(_) => "UNKNOWN",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MetadataBlock {
+    pub block_type: MetadataBlockType,
+    pub offset: usize,
+    pub length: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StreamMetadata {
     pub stream_info: StreamInfo,
+    pub blocks: Vec<MetadataBlock>,
     pub audio_offset: usize,
 }
 
@@ -77,21 +112,35 @@ pub fn parse_stream_metadata(data: &[u8]) -> Result<StreamMetadata, FlacError> {
 
     let mut offset = STREAM_MARKER.len();
     let mut stream_info = None;
+    let mut blocks = Vec::new();
+
     loop {
         if data.len() - offset < 4 {
             return Err(FlacError::UnexpectedEof);
         }
+
         let header = data[offset];
         let is_last = (header & 0x80) != 0;
-        let block_type = header & 0x7F;
-
+        let raw_type = header & 0x7F;
         let length = ((data[offset + 1] as usize) << 16)
             | ((data[offset + 2] as usize) << 8)
             | data[offset + 3] as usize;
         offset += 4;
-        if block_type == 127 {
+
+        if raw_type == 127 {
             return Err(FlacError::InvalidMetadataBlock);
         }
+
+        let block_type = match raw_type {
+            0 => MetadataBlockType::StreamInfo,
+            1 => MetadataBlockType::Padding,
+            2 => MetadataBlockType::Application,
+            3 => MetadataBlockType::SeekTable,
+            4 => MetadataBlockType::VorbisComment,
+            5 => MetadataBlockType::CueSheet,
+            6 => MetadataBlockType::Picture,
+            other => MetadataBlockType::Unknown(other),
+        };
 
         let end = offset
             .checked_add(length)
@@ -101,20 +150,29 @@ pub fn parse_stream_metadata(data: &[u8]) -> Result<StreamMetadata, FlacError> {
             return Err(FlacError::UnexpectedEof);
         }
 
-        if block_type == 0 {
+        if block_type == MetadataBlockType::StreamInfo {
             if stream_info.is_some() {
                 return Err(FlacError::InvalidMetadataBlock);
             }
             stream_info = Some(StreamInfo::parse(&data[offset..end])?);
         }
+
+        blocks.push(MetadataBlock {
+            block_type,
+            offset,
+            length,
+        });
         offset = end;
+
         if is_last {
             break;
         }
     }
+
     let stream_info = stream_info.ok_or(FlacError::MissingStreamInfo)?;
     Ok(StreamMetadata {
         stream_info,
+        blocks,
         audio_offset: offset,
     })
 }

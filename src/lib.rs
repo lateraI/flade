@@ -1,10 +1,12 @@
 pub mod bit_reader;
 pub mod crc;
+pub mod decoder;
 pub mod frame;
 pub mod metadata;
 
 mod error;
 
+pub use decoder::Decoder;
 pub use error::FlacError;
 pub use frame::BlockingStrategy;
 pub use frame::ChannelAssignment;

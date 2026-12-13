@@ -18,6 +18,9 @@ pub enum FlacError {
     InvalidChannelAssignment,
     InvalidSampleSize,
     InvalidHeaderCrc,
+    InvalidSubframe,
+    InvalidResidual,
+    InvalidFrameCrc,
 }
 
 impl Display for FlacError {
@@ -37,6 +40,9 @@ impl Display for FlacError {
             Self::InvalidChannelAssignment => "invalid channel assignment",
             Self::InvalidSampleSize => "invalid sample size code",
             Self::InvalidHeaderCrc => "frame header crc mismatch",
+            Self::InvalidSubframe => "invalid subframe",
+            Self::InvalidResidual => "invalid residual coding",
+            Self::InvalidFrameCrc => "frame crc mismatch",
         };
         formatter.write_str(message)
     }

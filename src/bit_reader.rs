@@ -17,6 +17,22 @@ impl<'a> BitReader<'a> {
         self.bit_position
     }
 
+    pub fn skip_bits(&mut self, count: usize) -> Result<(), FlacError> {
+        if count > self.remaining_bits() {
+            return Err(FlacError::UnexpectedEof);
+        }
+
+        self.bit_position += count;
+        Ok(())
+    }
+
+    pub fn align_to_byte(&mut self) {
+        let remainder = self.bit_position % 8;
+        if remainder != 0 {
+            self.bit_position += 8 - remainder;
+        }
+    }
+
     fn remaining_bits(&self) -> usize {
         self.data.len() * 8 - self.bit_position
     }

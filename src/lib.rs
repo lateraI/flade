@@ -7,11 +7,14 @@ pub mod metadata;
 mod error;
 
 pub use decoder::Decoder;
+pub use decoder::FrameView;
 pub use error::FlacError;
 pub use frame::BlockingStrategy;
 pub use frame::ChannelAssignment;
 pub use frame::DecodedFrame;
+pub use frame::FrameDecoder;
 pub use frame::FrameHeader;
+pub use frame::FrameResult;
 pub use frame::decode_frame;
 pub use frame::parse_frame_header;
 pub use metadata::MetadataBlock;

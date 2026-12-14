@@ -52,6 +52,12 @@ pub struct DecodedFrame {
     pub frame_length: usize,
 }
 
+pub struct FrameView<'a> {
+    pub header: FrameHeader,
+    pub frame_length: usize,
+    pub samples: &'a [Vec<i32>],
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FrameResult {
     pub header: FrameHeader,

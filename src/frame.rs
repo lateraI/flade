@@ -29,7 +29,7 @@ impl ChannelAssignment {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FrameHeader {
     pub blocking_strategy: BlockingStrategy,
     pub block_size: u32,
@@ -45,6 +45,100 @@ pub struct DecodedFrame {
     pub header: FrameHeader,
     pub samples: Vec<Vec<i32>>,
     pub frame_length: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FrameResult {
+    pub header: FrameHeader,
+    pub frame_length: usize,
+}
+
+pub struct FrameDecoder {
+    channels: Vec<Vec<i32>>,
+    residuals: Vec<i64>,
+    max_block_size: usize,
+}
+
+impl FrameDecoder {
+    pub fn new(channel_count: usize, max_block_size: usize) -> Self {
+        let channels = (0..channel_count)
+            .map(|_| Vec::with_capacity(max_block_size))
+            .collect();
+        let residuals = Vec::with_capacity(max_block_size);
+
+        Self {
+            channels,
+            residuals,
+            max_block_size,
+        }
+    }
+
+    pub fn channels(&self) -> &[Vec<i32>] {
+        &self.channels
+    }
+
+    pub fn into_channels(self) -> Vec<Vec<i32>> {
+        self.channels
+    }
+
+    pub fn decode(
+        &mut self,
+        data: &[u8],
+        stream_info: &StreamInfo,
+    ) -> Result<FrameResult, FlacError> {
+        let header = parse_frame_header(data, stream_info)?;
+        let block_size = header.block_size as usize;
+        let channel_count = header.channel_assignment.channel_count() as usize;
+
+        if channel_count > self.channels.len() {
+            return Err(FlacError::InvalidChannelAssignment);
+        }
+        if block_size > self.max_block_size {
+            return Err(FlacError::InvalidBlockSize);
+        }
+
+        let mut reader = BitReader::new(data);
+        reader.skip_bits(header.header_length * 8)?;
+
+        let channels = &mut self.channels;
+        let residuals = &mut self.residuals;
+
+        for (channel, samples) in channels.iter_mut().take(channel_count).enumerate() {
+            let bits = channel_bits(&header, channel);
+            decode_subframe(&mut reader, block_size, bits, samples, residuals)?;
+        }
+
+        reader.align_to_byte();
+        let footer_offset = reader.bit_position() / 8;
+        let footer = reader.read_bits(16)? as u16;
+        let expected_crc = crc16(&data[..footer_offset]);
+        if footer != expected_crc {
+            return Err(FlacError::InvalidFrameCrc);
+        }
+
+        apply_channel_decorrelation(&header.channel_assignment, &mut channels[..channel_count])?;
+
+        Ok(FrameResult {
+            header,
+            frame_length: footer_offset + 2,
+        })
+    }
+}
+
+pub fn decode_frame(data: &[u8], stream_info: &StreamInfo) -> Result<DecodedFrame, FlacError> {
+    let channel_count = usize::from(stream_info.channels);
+    let max_block_size = usize::from(stream_info.max_block_size);
+    let mut frame_decoder = FrameDecoder::new(channel_count, max_block_size);
+    let result = frame_decoder.decode(data, stream_info)?;
+    let mut samples = frame_decoder.into_channels();
+    let decoded_channels = result.header.channel_assignment.channel_count() as usize;
+    samples.truncate(decoded_channels);
+
+    Ok(DecodedFrame {
+        header: result.header,
+        samples,
+        frame_length: result.frame_length,
+    })
 }
 
 pub fn parse_frame_header(data: &[u8], stream_info: &StreamInfo) -> Result<FrameHeader, FlacError> {
@@ -196,37 +290,6 @@ fn decode_utf8_number(data: &[u8]) -> Result<(u64, usize), FlacError> {
     Ok((value, total_length))
 }
 
-pub fn decode_frame(data: &[u8], stream_info: &StreamInfo) -> Result<DecodedFrame, FlacError> {
-    let header = parse_frame_header(data, stream_info)?;
-    let mut reader = BitReader::new(data);
-    reader.skip_bits(header.header_length * 8)?;
-
-    let block_size = header.block_size as usize;
-    let channel_count = header.channel_assignment.channel_count() as usize;
-    let mut samples = Vec::with_capacity(channel_count);
-
-    for channel in 0..channel_count {
-        let bits = channel_bits(&header, channel);
-        samples.push(decode_subframe(&mut reader, block_size, bits)?);
-    }
-
-    reader.align_to_byte();
-    let footer_offset = reader.bit_position() / 8;
-    let footer = reader.read_bits(16)? as u16;
-    let expected_crc = crc16(&data[..footer_offset]);
-    if footer != expected_crc {
-        return Err(FlacError::InvalidFrameCrc);
-    }
-
-    apply_channel_decorrelation(&header.channel_assignment, &mut samples)?;
-
-    Ok(DecodedFrame {
-        header,
-        samples,
-        frame_length: footer_offset + 2,
-    })
-}
-
 fn channel_bits(header: &FrameHeader, channel: usize) -> u32 {
     let bits = u32::from(header.bits_per_sample);
     match header.channel_assignment {
@@ -240,7 +303,9 @@ fn decode_subframe(
     reader: &mut BitReader<'_>,
     block_size: usize,
     bits_per_sample: u32,
-) -> Result<Vec<i32>, FlacError> {
+    samples: &mut Vec<i32>,
+    residuals: &mut Vec<i64>,
+) -> Result<(), FlacError> {
     if block_size == 0 || bits_per_sample == 0 || bits_per_sample > 32 {
         return Err(FlacError::InvalidSubframe);
     }
@@ -248,6 +313,7 @@ fn decode_subframe(
         return Err(FlacError::InvalidSubframe);
     }
 
+    samples.clear();
     let subframe_type = reader.read_bits(6)? as u8;
     let has_wasted_bits = reader.read_bits(1)? != 0;
     let wasted_bits = if has_wasted_bits {
@@ -262,52 +328,59 @@ fn decode_subframe(
     };
 
     let effective_bits = bits_per_sample - wasted_bits;
-    let mut samples = match subframe_type {
-        0 => decode_constant(reader, block_size, effective_bits)?,
-        1 => decode_verbatim(reader, block_size, effective_bits)?,
+    match subframe_type {
+        0 => decode_constant(reader, block_size, effective_bits, samples)?,
+        1 => decode_verbatim(reader, block_size, effective_bits, samples)?,
         8..=12 => decode_fixed(
             reader,
             block_size,
             effective_bits,
             usize::from(subframe_type - 8),
+            samples,
+            residuals,
         )?,
         32..=63 => decode_lpc(
             reader,
             block_size,
             effective_bits,
             usize::from(subframe_type - 31),
+            samples,
+            residuals,
         )?,
         _ => return Err(FlacError::InvalidSubframe),
-    };
+    }
 
     if wasted_bits > 0 {
-        for sample in &mut samples {
+        for sample in samples {
             *sample = sample.wrapping_shl(wasted_bits);
         }
     }
 
-    Ok(samples)
+    Ok(())
 }
 
 fn decode_constant(
     reader: &mut BitReader<'_>,
     block_size: usize,
     bits_per_sample: u32,
-) -> Result<Vec<i32>, FlacError> {
+    samples: &mut Vec<i32>,
+) -> Result<(), FlacError> {
     let sample = read_signed(reader, bits_per_sample)?;
-    Ok(vec![sample; block_size])
+    samples.resize(block_size, sample);
+    Ok(())
 }
 
 fn decode_verbatim(
     reader: &mut BitReader<'_>,
     block_size: usize,
     bits_per_sample: u32,
-) -> Result<Vec<i32>, FlacError> {
-    let mut samples = Vec::with_capacity(block_size);
+    samples: &mut Vec<i32>,
+) -> Result<(), FlacError> {
+    samples.clear();
     for _ in 0..block_size {
         samples.push(read_signed(reader, bits_per_sample)?);
     }
-    Ok(samples)
+    Ok(())
 }
 
 fn decode_fixed(
@@ -315,18 +388,20 @@ fn decode_fixed(
     block_size: usize,
     bits_per_sample: u32,
     order: usize,
-) -> Result<Vec<i32>, FlacError> {
+    samples: &mut Vec<i32>,
+    residuals: &mut Vec<i64>,
+) -> Result<(), FlacError> {
     if order > block_size {
         return Err(FlacError::InvalidSubframe);
     }
 
-    let mut samples = Vec::with_capacity(block_size);
+    samples.clear();
     for _ in 0..order {
         samples.push(read_signed(reader, bits_per_sample)?);
     }
 
-    let residuals = decode_residual(reader, block_size, order)?;
-    for residual in residuals {
+    decode_residual(reader, block_size, order, residuals)?;
+    for residual in residuals.iter() {
         let len = samples.len();
         let prediction = match order {
             0 => 0i64,
@@ -344,14 +419,14 @@ fn decode_fixed(
             _ => return Err(FlacError::InvalidSubframe),
         };
 
-        let value = prediction + residual;
+        let value = prediction + *residual;
         if value < i64::from(i32::MIN) || value > i64::from(i32::MAX) {
             return Err(FlacError::InvalidSubframe);
         }
         samples.push(value as i32);
     }
 
-    Ok(samples)
+    Ok(())
 }
 
 fn decode_lpc(
@@ -359,12 +434,14 @@ fn decode_lpc(
     block_size: usize,
     bits_per_sample: u32,
     order: usize,
-) -> Result<Vec<i32>, FlacError> {
+    samples: &mut Vec<i32>,
+    residuals: &mut Vec<i64>,
+) -> Result<(), FlacError> {
     if order > block_size {
         return Err(FlacError::InvalidSubframe);
     }
 
-    let mut samples = Vec::with_capacity(block_size);
+    samples.clear();
     for _ in 0..order {
         samples.push(read_signed(reader, bits_per_sample)?);
     }
@@ -382,17 +459,17 @@ fn decode_lpc(
         shift_raw
     };
 
-    let mut coefficients = Vec::with_capacity(order);
-    for _ in 0..order {
-        coefficients.push(i64::from(read_signed(reader, precision)?));
+    let mut coefficients = [0i64; 32];
+    for index in 0..order {
+        coefficients[order - 1 - index] = i64::from(read_signed(reader, precision)?);
     }
 
-    let residuals = decode_residual(reader, block_size, order)?;
-    for residual in residuals {
+    decode_residual(reader, block_size, order, residuals)?;
+    for residual in residuals.iter() {
+        let start = samples.len() - order;
         let mut sum = 0i128;
-        let len = samples.len();
-        for (index, coefficient) in coefficients.iter().enumerate() {
-            sum += i128::from(*coefficient) * i128::from(samples[len - 1 - index]);
+        for index in 0..order {
+            sum += i128::from(coefficients[index]) * i128::from(samples[start + index]);
         }
 
         let prediction = if shift >= 0 {
@@ -400,21 +477,23 @@ fn decode_lpc(
         } else {
             sum << ((-shift) as u32)
         };
-        let value = prediction + i128::from(residual);
+        let value = prediction + i128::from(*residual);
         if value < i128::from(i32::MIN) || value > i128::from(i32::MAX) {
             return Err(FlacError::InvalidSubframe);
         }
         samples.push(value as i32);
     }
 
-    Ok(samples)
+    Ok(())
 }
 
 fn decode_residual(
     reader: &mut BitReader<'_>,
     block_size: usize,
     order: usize,
-) -> Result<Vec<i64>, FlacError> {
+    residuals: &mut Vec<i64>,
+) -> Result<(), FlacError> {
+    residuals.clear();
     let parameter_bits = match reader.read_bits(2)? {
         0 => 4u32,
         1 => 5u32,
@@ -428,7 +507,6 @@ fn decode_residual(
     }
 
     let partition_size = block_size / partition_count;
-    let mut residuals = Vec::with_capacity(block_size.saturating_sub(order));
     let escape = (1u32 << parameter_bits) - 1;
 
     for partition in 0..partition_count {
@@ -471,7 +549,7 @@ fn decode_residual(
         }
     }
 
-    Ok(residuals)
+    Ok(())
 }
 
 fn read_signed(reader: &mut BitReader<'_>, bits: u32) -> Result<i32, FlacError> {

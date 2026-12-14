@@ -49,3 +49,39 @@ impl Display for FlacError {
 }
 
 impl std::error::Error for FlacError {}
+
+#[derive(Debug)]
+pub enum DecodeError {
+    Io(std::io::Error),
+    Flac(FlacError),
+}
+
+impl Display for DecodeError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io(error) => write!(formatter, "io error: {error}"),
+            Self::Flac(error) => write!(formatter, "{error}"),
+        }
+    }
+}
+
+impl std::error::Error for DecodeError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Io(error) => Some(error),
+            Self::Flac(error) => Some(error),
+        }
+    }
+}
+
+impl From<FlacError> for DecodeError {
+    fn from(error: FlacError) -> Self {
+        Self::Flac(error)
+    }
+}
+
+impl From<std::io::Error> for DecodeError {
+    fn from(error: std::io::Error) -> Self {
+        Self::Io(error)
+    }
+}

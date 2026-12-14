@@ -1,16 +1,10 @@
 use crate::FlacError;
 use crate::frame::FrameDecoder;
-use crate::frame::FrameHeader;
+use crate::frame::FrameView;
 use crate::metadata::StreamInfo;
 use crate::metadata::StreamMetadata;
 use crate::metadata::parse_stream_metadata;
 use crate::simd::CpuFeatures;
-
-pub struct FrameView<'a> {
-    pub header: FrameHeader,
-    pub frame_length: usize,
-    pub samples: &'a [Vec<i32>],
-}
 
 pub struct Decoder<'a> {
     data: &'a [u8],

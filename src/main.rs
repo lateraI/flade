@@ -1,10 +1,10 @@
 use std::error::Error;
-use std::fs;
+use std::fs::File;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use flade::BlockingStrategy;
-use flade::Decoder;
+use flade::StreamingDecoder;
 
 fn main() -> ExitCode {
     match run() {
@@ -28,8 +28,8 @@ fn run() -> Result<(), Box<dyn Error>> {
         }
     };
 
-    let data = fs::read(path)?;
-    let mut decoder = Decoder::new(&data)?;
+    let file = File::open(path)?;
+    let mut decoder = StreamingDecoder::new(file)?;
     let stream_info = decoder.stream_info();
 
     println!(

@@ -3,6 +3,7 @@ pub mod crc;
 pub mod decoder;
 pub mod frame;
 pub mod metadata;
+pub mod simd;
 
 mod error;
 
@@ -22,3 +23,4 @@ pub use metadata::MetadataBlockType;
 pub use metadata::StreamInfo;
 pub use metadata::StreamMetadata;
 pub use metadata::parse_stream_metadata;
+pub use simd::CpuFeatures;

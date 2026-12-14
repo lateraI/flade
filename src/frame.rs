@@ -3,6 +3,11 @@ use crate::bit_reader::BitReader;
 use crate::crc::crc8;
 use crate::crc::crc16;
 use crate::metadata::StreamInfo;
+use crate::simd::CpuFeatures;
+use crate::simd::left_side_to_right;
+use crate::simd::lpc_dot;
+use crate::simd::mid_side_restore;
+use crate::simd::right_side_to_left;
 
 const FRAME_SYNC_CODE: u32 = 0x3FFE;
 
@@ -57,6 +62,7 @@ pub struct FrameDecoder {
     channels: Vec<Vec<i32>>,
     residuals: Vec<i64>,
     max_block_size: usize,
+    features: CpuFeatures,
 }
 
 impl FrameDecoder {
@@ -70,11 +76,16 @@ impl FrameDecoder {
             channels,
             residuals,
             max_block_size,
+            features: CpuFeatures::detect(),
         }
     }
 
     pub fn channels(&self) -> &[Vec<i32>] {
         &self.channels
+    }
+
+    pub fn cpu_features(&self) -> CpuFeatures {
+        self.features
     }
 
     pub fn into_channels(self) -> Vec<Vec<i32>> {
@@ -100,12 +111,13 @@ impl FrameDecoder {
         let mut reader = BitReader::new(data);
         reader.skip_bits(header.header_length * 8)?;
 
+        let features = self.features;
         let channels = &mut self.channels;
         let residuals = &mut self.residuals;
 
         for (channel, samples) in channels.iter_mut().take(channel_count).enumerate() {
             let bits = channel_bits(&header, channel);
-            decode_subframe(&mut reader, block_size, bits, samples, residuals)?;
+            decode_subframe(&mut reader, block_size, bits, samples, residuals, features)?;
         }
 
         reader.align_to_byte();
@@ -116,7 +128,11 @@ impl FrameDecoder {
             return Err(FlacError::InvalidFrameCrc);
         }
 
-        apply_channel_decorrelation(&header.channel_assignment, &mut channels[..channel_count])?;
+        apply_channel_decorrelation(
+            &header.channel_assignment,
+            &mut channels[..channel_count],
+            features,
+        )?;
 
         Ok(FrameResult {
             header,
@@ -305,6 +321,7 @@ fn decode_subframe(
     bits_per_sample: u32,
     samples: &mut Vec<i32>,
     residuals: &mut Vec<i64>,
+    features: CpuFeatures,
 ) -> Result<(), FlacError> {
     if block_size == 0 || bits_per_sample == 0 || bits_per_sample > 32 {
         return Err(FlacError::InvalidSubframe);
@@ -346,6 +363,7 @@ fn decode_subframe(
             usize::from(subframe_type - 31),
             samples,
             residuals,
+            features,
         )?,
         _ => return Err(FlacError::InvalidSubframe),
     }
@@ -436,6 +454,7 @@ fn decode_lpc(
     order: usize,
     samples: &mut Vec<i32>,
     residuals: &mut Vec<i64>,
+    features: CpuFeatures,
 ) -> Result<(), FlacError> {
     if order > block_size {
         return Err(FlacError::InvalidSubframe);
@@ -459,18 +478,20 @@ fn decode_lpc(
         shift_raw
     };
 
-    let mut coefficients = [0i64; 32];
+    let mut coefficients = [0i32; 32];
     for index in 0..order {
-        coefficients[order - 1 - index] = i64::from(read_signed(reader, precision)?);
+        coefficients[order - 1 - index] = read_signed(reader, precision)?;
     }
 
     decode_residual(reader, block_size, order, residuals)?;
     for residual in residuals.iter() {
         let start = samples.len() - order;
-        let mut sum = 0i128;
-        for index in 0..order {
-            sum += i128::from(coefficients[index]) * i128::from(samples[start + index]);
-        }
+        let sum = lpc_dot(
+            &samples[start..start + order],
+            &coefficients[..order],
+            features,
+        );
+        let sum = i128::from(sum);
 
         let prediction = if shift >= 0 {
             sum >> (shift as u32)
@@ -577,6 +598,7 @@ fn read_signed(reader: &mut BitReader<'_>, bits: u32) -> Result<i32, FlacError> 
 fn apply_channel_decorrelation(
     assignment: &ChannelAssignment,
     channels: &mut [Vec<i32>],
+    features: CpuFeatures,
 ) -> Result<(), FlacError> {
     match *assignment {
         ChannelAssignment::Independent(_) => Ok(()),
@@ -585,9 +607,7 @@ fn apply_channel_decorrelation(
                 return Err(FlacError::InvalidChannelAssignment);
             }
             let (left, right) = channels.split_at_mut(1);
-            for (left_sample, side_sample) in left[0].iter().zip(right[0].iter_mut()) {
-                *side_sample = *left_sample - *side_sample;
-            }
+            left_side_to_right(&left[0], &mut right[0], features);
             Ok(())
         }
         ChannelAssignment::RightSide => {
@@ -595,9 +615,7 @@ fn apply_channel_decorrelation(
                 return Err(FlacError::InvalidChannelAssignment);
             }
             let (side, right) = channels.split_at_mut(1);
-            for (side_sample, right_sample) in side[0].iter_mut().zip(right[0].iter()) {
-                *side_sample += *right_sample;
-            }
+            right_side_to_left(&mut side[0], &right[0], features);
             Ok(())
         }
         ChannelAssignment::MidSide => {
@@ -605,13 +623,7 @@ fn apply_channel_decorrelation(
                 return Err(FlacError::InvalidChannelAssignment);
             }
             let (mid, side) = channels.split_at_mut(1);
-            for (mid_sample, side_sample) in mid[0].iter_mut().zip(side[0].iter_mut()) {
-                let mid_value = i64::from(*mid_sample);
-                let side_value = i64::from(*side_sample);
-                let doubled_mid = (mid_value << 1) | (side_value & 1);
-                *mid_sample = ((doubled_mid + side_value) >> 1) as i32;
-                *side_sample = ((doubled_mid - side_value) >> 1) as i32;
-            }
+            mid_side_restore(&mut mid[0], &mut side[0], features);
             Ok(())
         }
     }

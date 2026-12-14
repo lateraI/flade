@@ -4,6 +4,7 @@ use crate::frame::FrameHeader;
 use crate::metadata::StreamInfo;
 use crate::metadata::StreamMetadata;
 use crate::metadata::parse_stream_metadata;
+use crate::simd::CpuFeatures;
 
 pub struct FrameView<'a> {
     pub header: FrameHeader,
@@ -44,6 +45,10 @@ impl<'a> Decoder<'a> {
 
     pub fn offset(&self) -> usize {
         self.offset
+    }
+
+    pub fn cpu_features(&self) -> CpuFeatures {
+        self.frame_decoder.cpu_features()
     }
 
     pub fn next_frame(&mut self) -> Result<Option<FrameView<'_>>, FlacError> {

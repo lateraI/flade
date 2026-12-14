@@ -251,7 +251,7 @@ fn decode_subframe(
     let subframe_type = reader.read_bits(6)? as u8;
     let has_wasted_bits = reader.read_bits(1)? != 0;
     let wasted_bits = if has_wasted_bits {
-        let zeros = read_unary(reader)?;
+        let zeros = reader.read_unary()?;
         let wasted = zeros.checked_add(1).ok_or(FlacError::InvalidSubframe)?;
         if wasted >= u64::from(bits_per_sample) {
             return Err(FlacError::InvalidSubframe);
@@ -455,7 +455,7 @@ fn decode_residual(
         }
 
         for _ in 0..sample_count {
-            let quotient = read_unary(reader)?;
+            let quotient = reader.read_unary()?;
             if quotient > (u64::MAX >> parameter) {
                 return Err(FlacError::InvalidResidual);
             }
@@ -472,14 +472,6 @@ fn decode_residual(
     }
 
     Ok(residuals)
-}
-
-fn read_unary(reader: &mut BitReader<'_>) -> Result<u64, FlacError> {
-    let mut zeros = 0u64;
-    while reader.read_bits(1)? == 0 {
-        zeros += 1;
-    }
-    Ok(zeros)
 }
 
 fn read_signed(reader: &mut BitReader<'_>, bits: u32) -> Result<i32, FlacError> {

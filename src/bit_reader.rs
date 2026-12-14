@@ -68,6 +68,33 @@ impl<'a> BitReader<'a> {
         self.bit_position += count;
         Ok(value)
     }
+
+    pub fn read_unary(&mut self) -> Result<u64, FlacError> {
+        let total_bits = self.data.len() * 8;
+        let mut zeros = 0u64;
+
+        loop {
+            if self.bit_position >= total_bits {
+                return Err(FlacError::UnexpectedEof);
+            }
+
+            let byte = self.data[self.bit_position / 8];
+            let bit = self.bit_position % 8;
+            let available = 8 - bit;
+            let shifted = byte << bit;
+
+            if shifted == 0 {
+                zeros += available as u64;
+                self.bit_position += available;
+                continue;
+            }
+
+            let leading = shifted.leading_zeros() as usize;
+            zeros += leading as u64;
+            self.bit_position += leading + 1;
+            return Ok(zeros);
+        }
+    }
 }
 
 #[cfg(test)]

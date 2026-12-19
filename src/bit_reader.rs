@@ -37,6 +37,7 @@ impl<'a> BitReader<'a> {
         self.data.len() * 8 - self.bit_position
     }
 
+    #[inline]
     pub fn read_bits(&mut self, count: u32) -> Result<u32, FlacError> {
         if count > 32 {
             return Err(FlacError::InvalidReadSize);
@@ -69,6 +70,7 @@ impl<'a> BitReader<'a> {
         Ok(value)
     }
 
+    #[inline]
     pub fn read_unary(&mut self) -> Result<u64, FlacError> {
         let total_bits = self.data.len() * 8;
         let mut zeros = 0u64;
@@ -94,6 +96,23 @@ impl<'a> BitReader<'a> {
             self.bit_position += leading + 1;
             return Ok(zeros);
         }
+    }
+
+    #[inline]
+    pub fn read_rice_signed(&mut self, parameter: u32) -> Result<i64, FlacError> {
+        let quotient = self.read_unary()?;
+        if parameter > 0 && quotient > (u64::MAX >> parameter) {
+            return Err(FlacError::InvalidResidual);
+        }
+
+        let unsigned = if parameter == 0 {
+            quotient
+        } else {
+            let remainder = self.read_bits(parameter)?;
+            (quotient << parameter) | u64::from(remainder)
+        };
+
+        Ok(((unsigned >> 1) as i64) ^ -((unsigned & 1) as i64))
     }
 }
 

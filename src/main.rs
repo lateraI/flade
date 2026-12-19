@@ -1,10 +1,13 @@
 use std::error::Error;
 use std::fs::File;
+use std::io;
+use std::path::Path;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use flade::BlockingStrategy;
 use flade::StreamingDecoder;
+use flade::decode_files_parallel;
 
 fn main() -> ExitCode {
     match run() {
@@ -17,17 +20,44 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<(), Box<dyn Error>> {
-    let mut arguments = std::env::args_os().skip(1);
+    let paths: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
 
-    let path = match (arguments.next(), arguments.next()) {
-        (Some(path), None) => PathBuf::from(path),
-        _ => {
-            let error =
-                std::io::Error::new(std::io::ErrorKind::InvalidInput, "usage: flade <file.flac>");
+    if paths.is_empty() {
+        let error = io::Error::new(io::ErrorKind::InvalidInput, "usage: flade <file.flac>...");
+        return Err(error.into());
+    }
+
+    if paths.len() > 1 {
+        let results = decode_files_parallel(&paths);
+        let mut failures = 0usize;
+
+        for (path, result) in paths.iter().zip(results) {
+            match result {
+                Ok(summary) => println!(
+                    "{}: {} frame(s), {} sample(s), peak {}",
+                    path.display(),
+                    summary.frames,
+                    summary.samples,
+                    summary.peak
+                ),
+                Err(error) => {
+                    eprintln!("{}: {error}", path.display());
+                    failures += 1;
+                }
+            }
+        }
+
+        if failures > 0 {
+            let error = io::Error::other(format!("{failures} file(s) failed to decode"));
             return Err(error.into());
         }
-    };
+        return Ok(());
+    }
 
+    run_single(&paths[0])
+}
+
+fn run_single(path: &Path) -> Result<(), Box<dyn Error>> {
     let file = File::open(path)?;
     let mut decoder = StreamingDecoder::new(file)?;
     let stream_info = decoder.stream_info();

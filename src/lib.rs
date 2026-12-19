@@ -1,3 +1,4 @@
+pub mod batch;
 pub mod bit_reader;
 pub mod crc;
 pub mod decoder;
@@ -8,6 +9,9 @@ pub mod stream;
 
 mod error;
 
+pub use batch::DecodeSummary;
+pub use batch::decode_file;
+pub use batch::decode_files_parallel;
 pub use decoder::Decoder;
 pub use error::DecodeError;
 pub use error::FlacError;

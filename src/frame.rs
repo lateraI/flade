@@ -560,19 +560,7 @@ fn decode_residual(
         }
 
         for _ in 0..sample_count {
-            let quotient = reader.read_unary()?;
-            if quotient > (u64::MAX >> parameter) {
-                return Err(FlacError::InvalidResidual);
-            }
-
-            let remainder = if parameter == 0 {
-                0
-            } else {
-                reader.read_bits(parameter)?
-            };
-            let unsigned = (quotient << parameter) | u64::from(remainder);
-            let signed = ((unsigned >> 1) as i64) ^ -((unsigned & 1) as i64);
-            residuals.push(signed);
+            residuals.push(reader.read_rice_signed(parameter)?);
         }
     }
 

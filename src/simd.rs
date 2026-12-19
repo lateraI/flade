@@ -171,10 +171,11 @@ unsafe fn mid_side_restore_avx2(mid: &mut [i32], side: &mut [i32]) {
     }
 }
 
+#[inline]
 pub(crate) fn lpc_dot(samples: &[i32], coefficients: &[i32], features: CpuFeatures) -> i64 {
     #[cfg(target_arch = "x86_64")]
     {
-        if features.avx2 && samples.len().min(coefficients.len()) >= 8 {
+        if features.avx2 && samples.len().min(coefficients.len()) >= 16 {
             return unsafe { lpc_dot_avx2(samples, coefficients) };
         }
     }

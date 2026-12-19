@@ -22,6 +22,7 @@ pub use frame::decode_frame;
 pub use frame::parse_frame_header;
 pub use metadata::MetadataBlock;
 pub use metadata::MetadataBlockType;
+pub use metadata::SeekPoint;
 pub use metadata::StreamInfo;
 pub use metadata::StreamMetadata;
 pub use metadata::parse_stream_metadata;

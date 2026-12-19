@@ -98,10 +98,18 @@ pub struct MetadataBlock {
     pub length: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SeekPoint {
+    pub sample_number: u64,
+    pub stream_offset: u64,
+    pub frame_samples: u16,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StreamMetadata {
     pub stream_info: StreamInfo,
     pub blocks: Vec<MetadataBlock>,
+    pub seek_points: Vec<SeekPoint>,
     pub audio_offset: usize,
 }
 
@@ -113,6 +121,7 @@ pub fn parse_stream_metadata(data: &[u8]) -> Result<StreamMetadata, FlacError> {
     let mut offset = STREAM_MARKER.len();
     let mut stream_info = None;
     let mut blocks = Vec::new();
+    let mut seek_points = Vec::new();
 
     loop {
         if data.len() - offset < 4 {
@@ -157,6 +166,46 @@ pub fn parse_stream_metadata(data: &[u8]) -> Result<StreamMetadata, FlacError> {
             stream_info = Some(StreamInfo::parse(&data[offset..end])?);
         }
 
+        if block_type == MetadataBlockType::SeekTable {
+            if length % 18 != 0 {
+                return Err(FlacError::InvalidMetadataBlock);
+            }
+
+            let mut position = offset;
+            while position < end {
+                let sample_number = u64::from_be_bytes([
+                    data[position],
+                    data[position + 1],
+                    data[position + 2],
+                    data[position + 3],
+                    data[position + 4],
+                    data[position + 5],
+                    data[position + 6],
+                    data[position + 7],
+                ]);
+                let stream_offset = u64::from_be_bytes([
+                    data[position + 8],
+                    data[position + 9],
+                    data[position + 10],
+                    data[position + 11],
+                    data[position + 12],
+                    data[position + 13],
+                    data[position + 14],
+                    data[position + 15],
+                ]);
+                let frame_samples = u16::from_be_bytes([data[position + 16], data[position + 17]]);
+
+                if sample_number != u64::MAX {
+                    seek_points.push(SeekPoint {
+                        sample_number,
+                        stream_offset,
+                        frame_samples,
+                    });
+                }
+                position += 18;
+            }
+        }
+
         blocks.push(MetadataBlock {
             block_type,
             offset,
@@ -173,6 +222,7 @@ pub fn parse_stream_metadata(data: &[u8]) -> Result<StreamMetadata, FlacError> {
     Ok(StreamMetadata {
         stream_info,
         blocks,
+        seek_points,
         audio_offset: offset,
     })
 }

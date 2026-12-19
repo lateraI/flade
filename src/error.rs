@@ -21,6 +21,7 @@ pub enum FlacError {
     InvalidSubframe,
     InvalidResidual,
     InvalidFrameCrc,
+    InvalidSeek,
 }
 
 impl Display for FlacError {
@@ -43,6 +44,7 @@ impl Display for FlacError {
             Self::InvalidSubframe => "invalid subframe",
             Self::InvalidResidual => "invalid residual coding",
             Self::InvalidFrameCrc => "frame crc mismatch",
+            Self::InvalidSeek => "invalid seek position",
         };
         formatter.write_str(message)
     }

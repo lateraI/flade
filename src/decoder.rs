@@ -10,6 +10,7 @@ pub struct Decoder<'a> {
     data: &'a [u8],
     metadata: StreamMetadata,
     offset: usize,
+    sample_position: u64,
     frame_decoder: FrameDecoder,
 }
 
@@ -25,6 +26,7 @@ impl<'a> Decoder<'a> {
             data,
             metadata,
             offset,
+            sample_position: 0,
             frame_decoder,
         })
     }
@@ -41,8 +43,62 @@ impl<'a> Decoder<'a> {
         self.offset
     }
 
+    pub fn sample_position(&self) -> u64 {
+        self.sample_position
+    }
+
     pub fn cpu_features(&self) -> CpuFeatures {
         self.frame_decoder.cpu_features()
+    }
+
+    pub fn seek(&mut self, target_sample: u64) -> Result<u64, FlacError> {
+        let total_samples = self.metadata.stream_info.total_samples;
+        if total_samples != 0 && target_sample >= total_samples {
+            return Err(FlacError::InvalidSeek);
+        }
+
+        let seek_point = self
+            .metadata
+            .seek_points
+            .iter()
+            .filter(|point| point.sample_number <= target_sample)
+            .max_by_key(|point| point.sample_number);
+
+        let (mut position, mut offset) = match seek_point {
+            Some(point) => {
+                let stream_offset =
+                    usize::try_from(point.stream_offset).map_err(|_| FlacError::InvalidSeek)?;
+                let offset = self
+                    .metadata
+                    .audio_offset
+                    .checked_add(stream_offset)
+                    .ok_or(FlacError::InvalidSeek)?;
+                if offset > self.data.len() {
+                    return Err(FlacError::InvalidSeek);
+                }
+                (point.sample_number, offset)
+            }
+            None => (0, self.metadata.audio_offset),
+        };
+
+        loop {
+            if offset >= self.data.len() {
+                return Err(FlacError::InvalidSeek);
+            }
+
+            let result = self
+                .frame_decoder
+                .decode(&self.data[offset..], &self.metadata.stream_info)?;
+            let frame_end = position + u64::from(result.header.block_size);
+            if target_sample < frame_end {
+                self.offset = offset;
+                self.sample_position = position;
+                return Ok(position);
+            }
+
+            position = frame_end;
+            offset += result.frame_length;
+        }
     }
 
     pub fn next_frame(&mut self) -> Result<Option<FrameView<'_>>, FlacError> {
@@ -54,6 +110,7 @@ impl<'a> Decoder<'a> {
             .frame_decoder
             .decode(&self.data[self.offset..], &self.metadata.stream_info)?;
         self.offset += result.frame_length;
+        self.sample_position += u64::from(result.header.block_size);
 
         Ok(Some(FrameView {
             header: result.header,

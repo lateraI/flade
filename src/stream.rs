@@ -5,6 +5,8 @@ use crate::FlacError;
 use crate::error::DecodeError;
 use crate::frame::FrameDecoder;
 use crate::frame::FrameView;
+use crate::md5::Md5Status;
+use crate::md5::Md5Verifier;
 use crate::metadata::StreamInfo;
 use crate::metadata::StreamMetadata;
 use crate::metadata::parse_stream_metadata;
@@ -19,6 +21,7 @@ pub struct StreamingDecoder<R> {
     buffer_size: usize,
     metadata: StreamMetadata,
     frame_decoder: FrameDecoder,
+    md5: Md5Verifier,
     eof: bool,
 }
 
@@ -63,6 +66,7 @@ impl<R: Read> StreamingDecoder<R> {
         let channel_count = usize::from(metadata.stream_info.channels);
         let max_block_size = usize::from(metadata.stream_info.max_block_size);
         let frame_decoder = FrameDecoder::new(channel_count, max_block_size);
+        let md5 = Md5Verifier::new(&metadata.stream_info, max_block_size);
 
         Ok(Self {
             reader,
@@ -71,6 +75,7 @@ impl<R: Read> StreamingDecoder<R> {
             buffer_size,
             metadata,
             frame_decoder,
+            md5,
             eof: false,
         })
     }
@@ -95,6 +100,10 @@ impl<R: Read> StreamingDecoder<R> {
         self.frame_decoder.cpu_features()
     }
 
+    pub fn md5_status(&self) -> Md5Status {
+        self.md5.status()
+    }
+
     pub fn next_frame(&mut self) -> Result<Option<FrameView<'_>>, DecodeError> {
         let Self {
             reader,
@@ -103,6 +112,7 @@ impl<R: Read> StreamingDecoder<R> {
             buffer_size,
             metadata,
             frame_decoder,
+            md5,
             eof,
         } = self;
 
@@ -111,6 +121,12 @@ impl<R: Read> StreamingDecoder<R> {
                 match frame_decoder.decode(&buffer[*start..], &metadata.stream_info) {
                     Ok(result) => {
                         let frame_length = result.frame_length;
+                        let channel_count =
+                            usize::from(result.header.channel_assignment.channel_count());
+                        md5.update_frame(
+                            &frame_decoder.channels()[..channel_count],
+                            result.header.block_size as usize,
+                        )?;
                         *start += frame_length;
                         if *start == buffer.len() {
                             buffer.clear();

@@ -7,6 +7,7 @@ use std::thread;
 
 use crate::DecodeError;
 use crate::Decoder;
+use crate::peak_amplitude;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DecodeSummary {
@@ -18,6 +19,7 @@ pub struct DecodeSummary {
 pub fn decode_file(path: &Path) -> Result<DecodeSummary, DecodeError> {
     let data = fs::read(path)?;
     let mut decoder = Decoder::new(&data)?;
+    let features = decoder.cpu_features();
     let mut summary = DecodeSummary {
         frames: 0,
         samples: 0,
@@ -27,9 +29,9 @@ pub fn decode_file(path: &Path) -> Result<DecodeSummary, DecodeError> {
     while let Some(frame) = decoder.next_frame()? {
         summary.frames += 1;
         summary.samples += u64::from(frame.header.block_size);
-        for sample in frame.samples.iter().flatten() {
-            summary.peak = summary.peak.max(i64::from(*sample).abs());
-        }
+        summary.peak = summary
+            .peak
+            .max(i64::from(peak_amplitude(frame.samples, features)));
     }
 
     Ok(summary)

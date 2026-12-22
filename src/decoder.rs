@@ -1,6 +1,8 @@
 use crate::FlacError;
 use crate::frame::FrameDecoder;
 use crate::frame::FrameView;
+use crate::md5::Md5Status;
+use crate::md5::Md5Verifier;
 use crate::metadata::StreamInfo;
 use crate::metadata::StreamMetadata;
 use crate::metadata::parse_stream_metadata;
@@ -12,6 +14,7 @@ pub struct Decoder<'a> {
     offset: usize,
     sample_position: u64,
     frame_decoder: FrameDecoder,
+    md5: Md5Verifier,
 }
 
 impl<'a> Decoder<'a> {
@@ -21,6 +24,7 @@ impl<'a> Decoder<'a> {
         let channel_count = usize::from(metadata.stream_info.channels);
         let max_block_size = usize::from(metadata.stream_info.max_block_size);
         let frame_decoder = FrameDecoder::new(channel_count, max_block_size);
+        let md5 = Md5Verifier::new(&metadata.stream_info, max_block_size);
 
         Ok(Self {
             data,
@@ -28,6 +32,7 @@ impl<'a> Decoder<'a> {
             offset,
             sample_position: 0,
             frame_decoder,
+            md5,
         })
     }
 
@@ -51,7 +56,12 @@ impl<'a> Decoder<'a> {
         self.frame_decoder.cpu_features()
     }
 
+    pub fn md5_status(&self) -> Md5Status {
+        self.md5.status()
+    }
+
     pub fn seek(&mut self, target_sample: u64) -> Result<u64, FlacError> {
+        self.md5.invalidate();
         let total_samples = self.metadata.stream_info.total_samples;
         if total_samples != 0 && target_sample >= total_samples {
             return Err(FlacError::InvalidSeek);
@@ -109,6 +119,11 @@ impl<'a> Decoder<'a> {
         let result = self
             .frame_decoder
             .decode(&self.data[self.offset..], &self.metadata.stream_info)?;
+        let channel_count = usize::from(result.header.channel_assignment.channel_count());
+        self.md5.update_frame(
+            &self.frame_decoder.channels()[..channel_count],
+            result.header.block_size as usize,
+        )?;
         self.offset += result.frame_length;
         self.sample_position += u64::from(result.header.block_size);
 

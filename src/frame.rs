@@ -425,31 +425,68 @@ fn decode_fixed(
     }
 
     decode_residual(reader, block_size, order, residuals)?;
-    for residual in residuals.iter() {
-        let len = samples.len();
-        let prediction = match order {
-            0 => 0i64,
-            1 => i64::from(samples[len - 1]),
-            2 => 2 * i64::from(samples[len - 1]) - i64::from(samples[len - 2]),
-            3 => {
-                3 * i64::from(samples[len - 1]) - 3 * i64::from(samples[len - 2])
-                    + i64::from(samples[len - 3])
+    match order {
+        0 => {
+            for &residual in residuals.iter() {
+                push_sample(samples, residual)?;
             }
-            4 => {
-                4 * i64::from(samples[len - 1]) - 6 * i64::from(samples[len - 2])
-                    + 4 * i64::from(samples[len - 3])
-                    - i64::from(samples[len - 4])
-            }
-            _ => return Err(FlacError::InvalidSubframe),
-        };
-
-        let value = prediction + *residual;
-        if value < i64::from(i32::MIN) || value > i64::from(i32::MAX) {
-            return Err(FlacError::InvalidSubframe);
         }
-        samples.push(value as i32);
+        1 => {
+            let mut last = i64::from(samples[samples.len() - 1]);
+            for &residual in residuals.iter() {
+                let value = last + residual;
+                push_sample(samples, value)?;
+                last = value;
+            }
+        }
+        2 => {
+            let mut previous = i64::from(samples[samples.len() - 2]);
+            let mut last = i64::from(samples[samples.len() - 1]);
+            for &residual in residuals.iter() {
+                let value = (2 * last - previous) + residual;
+                push_sample(samples, value)?;
+                previous = last;
+                last = value;
+            }
+        }
+        3 => {
+            let mut previous2 = i64::from(samples[samples.len() - 3]);
+            let mut previous = i64::from(samples[samples.len() - 2]);
+            let mut last = i64::from(samples[samples.len() - 1]);
+            for &residual in residuals.iter() {
+                let value = (3 * last - 3 * previous + previous2) + residual;
+                push_sample(samples, value)?;
+                previous2 = previous;
+                previous = last;
+                last = value;
+            }
+        }
+        4 => {
+            let mut previous3 = i64::from(samples[samples.len() - 4]);
+            let mut previous2 = i64::from(samples[samples.len() - 3]);
+            let mut previous = i64::from(samples[samples.len() - 2]);
+            let mut last = i64::from(samples[samples.len() - 1]);
+            for &residual in residuals.iter() {
+                let value = (4 * last - 6 * previous + 4 * previous2 - previous3) + residual;
+                push_sample(samples, value)?;
+                previous3 = previous2;
+                previous2 = previous;
+                previous = last;
+                last = value;
+            }
+        }
+        _ => return Err(FlacError::InvalidSubframe),
     }
 
+    Ok(())
+}
+
+#[inline]
+fn push_sample(samples: &mut Vec<i32>, value: i64) -> Result<(), FlacError> {
+    if value < i64::from(i32::MIN) || value > i64::from(i32::MAX) {
+        return Err(FlacError::InvalidSubframe);
+    }
+    samples.push(value as i32);
     Ok(())
 }
 

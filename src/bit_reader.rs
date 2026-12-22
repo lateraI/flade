@@ -54,6 +54,17 @@ impl<'a> BitReader<'a> {
 
         let byte_offset = self.bit_position / 8;
         let bit_offset = self.bit_position % 8;
+
+        if byte_offset + 8 <= self.data.len() {
+            let bytes = &self.data[byte_offset..byte_offset + 8];
+            let word = u64::from_be_bytes([
+                bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+            ]);
+            let value = ((word << bit_offset) >> (64 - count)) as u32;
+            self.bit_position += count;
+            return Ok(value);
+        }
+
         let byte_count = (bit_offset + count).div_ceil(8);
 
         let mut window = 0u64;

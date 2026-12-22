@@ -12,6 +12,7 @@ categories = ["multimedia::audio", "multimedia::encoding"]
 exclude = [".cargo", ".local", "rustfmt.toml"]
 
 [dependencies]
+md-5 = "0.10"
 
 [profile.release]
 opt-level = 3

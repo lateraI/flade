@@ -173,6 +173,10 @@ unsafe fn mid_side_restore_avx2(mid: &mut [i32], side: &mut [i32]) {
 
 #[inline]
 pub(crate) fn lpc_dot(samples: &[i32], coefficients: &[i32], features: CpuFeatures) -> i64 {
+    if samples.len() == 8 && coefficients.len() == 8 {
+        return lpc_dot_8(samples, coefficients);
+    }
+
     #[cfg(target_arch = "x86_64")]
     {
         if features.avx2 && samples.len().min(coefficients.len()) >= 16 {
@@ -181,6 +185,21 @@ pub(crate) fn lpc_dot(samples: &[i32], coefficients: &[i32], features: CpuFeatur
     }
 
     lpc_dot_scalar(samples, coefficients)
+}
+
+#[inline]
+fn lpc_dot_8(samples: &[i32], coefficients: &[i32]) -> i64 {
+    let s: &[i32; 8] = samples.try_into().unwrap();
+    let c: &[i32; 8] = coefficients.try_into().unwrap();
+
+    i64::from(s[0]) * i64::from(c[0])
+        + i64::from(s[1]) * i64::from(c[1])
+        + i64::from(s[2]) * i64::from(c[2])
+        + i64::from(s[3]) * i64::from(c[3])
+        + i64::from(s[4]) * i64::from(c[4])
+        + i64::from(s[5]) * i64::from(c[5])
+        + i64::from(s[6]) * i64::from(c[6])
+        + i64::from(s[7]) * i64::from(c[7])
 }
 
 #[inline]

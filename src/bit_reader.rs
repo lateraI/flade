@@ -38,6 +38,14 @@ impl<'a> BitReader<'a> {
     }
 
     #[inline]
+    fn load_word(&self, byte_offset: usize) -> u64 {
+        let bytes = &self.data[byte_offset..byte_offset + 8];
+        u64::from_be_bytes([
+            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+        ])
+    }
+
+    #[inline]
     pub fn read_bits(&mut self, count: u32) -> Result<u32, FlacError> {
         if count > 32 {
             return Err(FlacError::InvalidReadSize);
@@ -56,10 +64,7 @@ impl<'a> BitReader<'a> {
         let bit_offset = self.bit_position % 8;
 
         if byte_offset + 8 <= self.data.len() {
-            let bytes = &self.data[byte_offset..byte_offset + 8];
-            let word = u64::from_be_bytes([
-                bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
-            ]);
+            let word = self.load_word(byte_offset);
             let value = ((word << bit_offset) >> (64 - count)) as u32;
             self.bit_position += count;
             return Ok(value);
@@ -111,6 +116,29 @@ impl<'a> BitReader<'a> {
 
     #[inline]
     pub fn read_rice_signed(&mut self, parameter: u32) -> Result<i64, FlacError> {
+        if parameter <= 32 && self.bit_position < self.data.len() * 8 {
+            let byte_offset = self.bit_position / 8;
+            if byte_offset + 8 <= self.data.len() {
+                let bit_offset = self.bit_position % 8;
+                let shifted = self.load_word(byte_offset) << bit_offset;
+                if shifted != 0 {
+                    let leading = shifted.leading_zeros() as usize;
+                    let consumed = leading + 1 + parameter as usize;
+                    if consumed <= 64 - bit_offset {
+                        let remainder = if parameter == 0 {
+                            0u64
+                        } else {
+                            let rest = shifted << (leading + 1);
+                            rest >> (64 - parameter)
+                        };
+                        let unsigned = ((leading as u64) << parameter) | remainder;
+                        self.bit_position += consumed;
+                        return Ok(((unsigned >> 1) as i64) ^ -((unsigned & 1) as i64));
+                    }
+                }
+            }
+        }
+
         let quotient = self.read_unary()?;
         if parameter > 0 && quotient > (u64::MAX >> parameter) {
             return Err(FlacError::InvalidResidual);

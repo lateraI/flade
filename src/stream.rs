@@ -15,6 +15,7 @@ const DEFAULT_BUFFER_SIZE: usize = 64 * 1024;
 pub struct StreamingDecoder<R> {
     reader: R,
     buffer: Vec<u8>,
+    start: usize,
     buffer_size: usize,
     metadata: StreamMetadata,
     frame_decoder: FrameDecoder,
@@ -66,6 +67,7 @@ impl<R: Read> StreamingDecoder<R> {
         Ok(Self {
             reader,
             buffer,
+            start: 0,
             buffer_size,
             metadata,
             frame_decoder,
@@ -86,7 +88,7 @@ impl<R: Read> StreamingDecoder<R> {
     }
 
     pub fn buffered_bytes(&self) -> usize {
-        self.buffer.len()
+        self.buffer.len() - self.start
     }
 
     pub fn cpu_features(&self) -> CpuFeatures {
@@ -97,6 +99,7 @@ impl<R: Read> StreamingDecoder<R> {
         let Self {
             reader,
             buffer,
+            start,
             buffer_size,
             metadata,
             frame_decoder,
@@ -104,13 +107,15 @@ impl<R: Read> StreamingDecoder<R> {
         } = self;
 
         loop {
-            if !buffer.is_empty() {
-                match frame_decoder.decode(buffer, &metadata.stream_info) {
+            if *start < buffer.len() {
+                match frame_decoder.decode(&buffer[*start..], &metadata.stream_info) {
                     Ok(result) => {
                         let frame_length = result.frame_length;
-                        buffer.copy_within(frame_length.., 0);
-                        let remaining = buffer.len() - frame_length;
-                        buffer.truncate(remaining);
+                        *start += frame_length;
+                        if *start == buffer.len() {
+                            buffer.clear();
+                            *start = 0;
+                        }
 
                         return Ok(Some(FrameView {
                             header: result.header,
@@ -127,6 +132,13 @@ impl<R: Read> StreamingDecoder<R> {
 
             if *eof {
                 return Err(FlacError::UnexpectedEof.into());
+            }
+
+            if *start > 0 {
+                buffer.copy_within(*start.., 0);
+                let remaining = buffer.len() - *start;
+                buffer.truncate(remaining);
+                *start = 0;
             }
 
             if !read_more(reader, buffer, *buffer_size)? {

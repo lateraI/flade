@@ -66,7 +66,6 @@ pub struct FrameResult {
 
 pub struct FrameDecoder {
     channels: Vec<Vec<i32>>,
-    residuals: Vec<i64>,
     max_block_size: usize,
     features: CpuFeatures,
 }
@@ -76,11 +75,9 @@ impl FrameDecoder {
         let channels = (0..channel_count)
             .map(|_| Vec::with_capacity(max_block_size))
             .collect();
-        let residuals = Vec::with_capacity(max_block_size);
 
         Self {
             channels,
-            residuals,
             max_block_size,
             features: CpuFeatures::detect(),
         }
@@ -119,11 +116,10 @@ impl FrameDecoder {
 
         let features = self.features;
         let channels = &mut self.channels;
-        let residuals = &mut self.residuals;
 
         for (channel, samples) in channels.iter_mut().take(channel_count).enumerate() {
             let bits = channel_bits(&header, channel);
-            decode_subframe(&mut reader, block_size, bits, samples, residuals, features)?;
+            decode_subframe(&mut reader, block_size, bits, samples, features)?;
         }
 
         reader.align_to_byte();
@@ -326,7 +322,6 @@ fn decode_subframe(
     block_size: usize,
     bits_per_sample: u32,
     samples: &mut Vec<i32>,
-    residuals: &mut Vec<i64>,
     features: CpuFeatures,
 ) -> Result<(), FlacError> {
     if block_size == 0 || bits_per_sample == 0 || bits_per_sample > 32 {
@@ -360,7 +355,6 @@ fn decode_subframe(
             effective_bits,
             usize::from(subframe_type - 8),
             samples,
-            residuals,
         )?,
         32..=63 => decode_lpc(
             reader,
@@ -368,7 +362,6 @@ fn decode_subframe(
             effective_bits,
             usize::from(subframe_type - 31),
             samples,
-            residuals,
             features,
         )?,
         _ => return Err(FlacError::InvalidSubframe),
@@ -413,7 +406,6 @@ fn decode_fixed(
     bits_per_sample: u32,
     order: usize,
     samples: &mut Vec<i32>,
-    residuals: &mut Vec<i64>,
 ) -> Result<(), FlacError> {
     if order > block_size {
         return Err(FlacError::InvalidSubframe);
@@ -424,56 +416,57 @@ fn decode_fixed(
         samples.push(read_signed(reader, bits_per_sample)?);
     }
 
-    decode_residual(reader, block_size, order, residuals)?;
     match order {
-        0 => {
-            for &residual in residuals.iter() {
-                push_sample(samples, residual)?;
-            }
-        }
+        0 => decode_residual_each(reader, block_size, order, |residual| {
+            push_sample(samples, residual)
+        })?,
         1 => {
             let mut last = i64::from(samples[samples.len() - 1]);
-            for &residual in residuals.iter() {
+            decode_residual_each(reader, block_size, order, |residual| {
                 let value = last + residual;
                 push_sample(samples, value)?;
                 last = value;
-            }
+                Ok(())
+            })?;
         }
         2 => {
             let mut previous = i64::from(samples[samples.len() - 2]);
             let mut last = i64::from(samples[samples.len() - 1]);
-            for &residual in residuals.iter() {
+            decode_residual_each(reader, block_size, order, |residual| {
                 let value = (2 * last - previous) + residual;
                 push_sample(samples, value)?;
                 previous = last;
                 last = value;
-            }
+                Ok(())
+            })?;
         }
         3 => {
             let mut previous2 = i64::from(samples[samples.len() - 3]);
             let mut previous = i64::from(samples[samples.len() - 2]);
             let mut last = i64::from(samples[samples.len() - 1]);
-            for &residual in residuals.iter() {
+            decode_residual_each(reader, block_size, order, |residual| {
                 let value = (3 * last - 3 * previous + previous2) + residual;
                 push_sample(samples, value)?;
                 previous2 = previous;
                 previous = last;
                 last = value;
-            }
+                Ok(())
+            })?;
         }
         4 => {
             let mut previous3 = i64::from(samples[samples.len() - 4]);
             let mut previous2 = i64::from(samples[samples.len() - 3]);
             let mut previous = i64::from(samples[samples.len() - 2]);
             let mut last = i64::from(samples[samples.len() - 1]);
-            for &residual in residuals.iter() {
+            decode_residual_each(reader, block_size, order, |residual| {
                 let value = (4 * last - 6 * previous + 4 * previous2 - previous3) + residual;
                 push_sample(samples, value)?;
                 previous3 = previous2;
                 previous2 = previous;
                 previous = last;
                 last = value;
-            }
+                Ok(())
+            })?;
         }
         _ => return Err(FlacError::InvalidSubframe),
     }
@@ -496,7 +489,6 @@ fn decode_lpc(
     bits_per_sample: u32,
     order: usize,
     samples: &mut Vec<i32>,
-    residuals: &mut Vec<i64>,
     features: CpuFeatures,
 ) -> Result<(), FlacError> {
     if order > block_size {
@@ -526,38 +518,40 @@ fn decode_lpc(
         coefficients[order - 1 - index] = read_signed(reader, precision)?;
     }
 
-    decode_residual(reader, block_size, order, residuals)?;
-    for residual in residuals.iter() {
+    decode_residual_each(reader, block_size, order, |residual| {
         let start = samples.len() - order;
         let sum = lpc_dot(
             &samples[start..start + order],
             &coefficients[..order],
             features,
         );
-        let sum = i128::from(sum);
 
-        let prediction = if shift >= 0 {
-            sum >> (shift as u32)
+        if shift >= 0 {
+            let prediction = sum >> (shift as u32);
+            let value = prediction
+                .checked_add(residual)
+                .ok_or(FlacError::InvalidSubframe)?;
+            push_sample(samples, value)
         } else {
-            sum << ((-shift) as u32)
-        };
-        let value = prediction + i128::from(*residual);
-        if value < i128::from(i32::MIN) || value > i128::from(i32::MAX) {
-            return Err(FlacError::InvalidSubframe);
+            let prediction = i128::from(sum) << ((-shift) as u32);
+            let value = prediction + i128::from(residual);
+            if value < i128::from(i32::MIN) || value > i128::from(i32::MAX) {
+                return Err(FlacError::InvalidSubframe);
+            }
+            push_sample(samples, value as i64)
         }
-        samples.push(value as i32);
-    }
-
-    Ok(())
+    })
 }
 
-fn decode_residual(
+fn decode_residual_each<F>(
     reader: &mut BitReader<'_>,
     block_size: usize,
     order: usize,
-    residuals: &mut Vec<i64>,
-) -> Result<(), FlacError> {
-    residuals.clear();
+    mut handle: F,
+) -> Result<(), FlacError>
+where
+    F: FnMut(i64) -> Result<(), FlacError>,
+{
     let parameter_bits = match reader.read_bits(2)? {
         0 => 4u32,
         1 => 5u32,
@@ -587,17 +581,19 @@ fn decode_residual(
         if parameter == escape {
             let raw_bits = reader.read_bits(5)?;
             if raw_bits == 0 {
-                residuals.resize(residuals.len() + sample_count, 0);
+                for _ in 0..sample_count {
+                    handle(0)?;
+                }
             } else {
                 for _ in 0..sample_count {
-                    residuals.push(i64::from(read_signed(reader, raw_bits)?));
+                    handle(i64::from(read_signed(reader, raw_bits)?))?;
                 }
             }
             continue;
         }
 
         for _ in 0..sample_count {
-            residuals.push(reader.read_rice_signed(parameter)?);
+            handle(reader.read_rice_signed(parameter)?)?;
         }
     }
 

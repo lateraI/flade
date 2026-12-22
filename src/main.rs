@@ -1,13 +1,13 @@
 use std::error::Error;
-use std::fs::File;
 use std::io;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use flade::BlockingStrategy;
-use flade::StreamingDecoder;
+use flade::Decoder;
 use flade::decode_files_parallel;
+use flade::peak_amplitude;
 
 fn main() -> ExitCode {
     match run() {
@@ -58,8 +58,8 @@ fn run() -> Result<(), Box<dyn Error>> {
 }
 
 fn run_single(path: &Path) -> Result<(), Box<dyn Error>> {
-    let file = File::open(path)?;
-    let mut decoder = StreamingDecoder::new(file)?;
+    let data = std::fs::read(path)?;
+    let mut decoder = Decoder::new(&data)?;
     let stream_info = decoder.stream_info();
 
     println!(
@@ -75,9 +75,10 @@ fn run_single(path: &Path) -> Result<(), Box<dyn Error>> {
         println!("{} block: {} bytes", block.block_type.name(), block.length);
     }
 
+    let features = decoder.cpu_features();
     let mut frame_count = 0u64;
     let mut sample_count = 0u64;
-    let mut peak = 0i64;
+    let mut peak = 0u32;
 
     while let Some(frame) = decoder.next_frame()? {
         if frame_count == 0 {
@@ -101,9 +102,7 @@ fn run_single(path: &Path) -> Result<(), Box<dyn Error>> {
 
         frame_count += 1;
         sample_count += u64::from(frame.header.block_size);
-        for sample in frame.samples.iter().flatten() {
-            peak = peak.max(i64::from(*sample).abs());
-        }
+        peak = peak.max(peak_amplitude(frame.samples, features));
     }
 
     println!(

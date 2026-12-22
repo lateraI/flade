@@ -261,3 +261,63 @@ unsafe fn lpc_dot_avx2(samples: &[i32], coefficients: &[i32]) -> i64 {
         sum
     }
 }
+
+pub fn peak_amplitude(channels: &[Vec<i32>], features: CpuFeatures) -> u32 {
+    let mut peak = 0u32;
+    for channel in channels {
+        let channel_peak = peak_channel(channel, features);
+        if channel_peak > peak {
+            peak = channel_peak;
+        }
+    }
+    peak
+}
+
+fn peak_channel(samples: &[i32], features: CpuFeatures) -> u32 {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if features.avx2 && samples.len() >= 8 {
+            return unsafe { peak_channel_avx2(samples) };
+        }
+    }
+
+    peak_channel_scalar(samples)
+}
+
+fn peak_channel_scalar(samples: &[i32]) -> u32 {
+    let mut peak = 0u32;
+    for &sample in samples {
+        peak = peak.max(sample.unsigned_abs());
+    }
+    peak
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn peak_channel_avx2(samples: &[i32]) -> u32 {
+    unsafe {
+        let len = samples.len();
+        let mut accumulator = _mm256_setzero_si256();
+        let mut index = 0usize;
+
+        while index + 8 <= len {
+            let values = _mm256_loadu_si256(samples.as_ptr().add(index) as *const __m256i);
+            let magnitudes = _mm256_abs_epi32(values);
+            accumulator = _mm256_max_epu32(accumulator, magnitudes);
+            index += 8;
+        }
+
+        let mut lanes = [0u32; 8];
+        _mm256_storeu_si256(lanes.as_mut_ptr() as *mut __m256i, accumulator);
+        let mut peak = 0u32;
+        for lane in lanes {
+            peak = peak.max(lane);
+        }
+
+        while index < len {
+            peak = peak.max(samples[index].unsigned_abs());
+            index += 1;
+        }
+        peak
+    }
+}

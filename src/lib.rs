@@ -31,4 +31,5 @@ pub use metadata::StreamInfo;
 pub use metadata::StreamMetadata;
 pub use metadata::parse_stream_metadata;
 pub use simd::CpuFeatures;
+pub use simd::peak_amplitude;
 pub use stream::StreamingDecoder;

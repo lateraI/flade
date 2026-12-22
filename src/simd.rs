@@ -183,12 +183,29 @@ pub(crate) fn lpc_dot(samples: &[i32], coefficients: &[i32], features: CpuFeatur
     lpc_dot_scalar(samples, coefficients)
 }
 
+#[inline]
 fn lpc_dot_scalar(samples: &[i32], coefficients: &[i32]) -> i64 {
-    let mut sum = 0i64;
-    for (sample, coefficient) in samples.iter().zip(coefficients.iter()) {
-        sum += i64::from(*sample) * i64::from(*coefficient);
+    let len = samples.len().min(coefficients.len());
+    let mut sum0 = 0i64;
+    let mut sum1 = 0i64;
+    let mut sum2 = 0i64;
+    let mut sum3 = 0i64;
+    let mut index = 0usize;
+
+    while index + 4 <= len {
+        sum0 += i64::from(samples[index]) * i64::from(coefficients[index]);
+        sum1 += i64::from(samples[index + 1]) * i64::from(coefficients[index + 1]);
+        sum2 += i64::from(samples[index + 2]) * i64::from(coefficients[index + 2]);
+        sum3 += i64::from(samples[index + 3]) * i64::from(coefficients[index + 3]);
+        index += 4;
     }
-    sum
+
+    while index < len {
+        sum0 += i64::from(samples[index]) * i64::from(coefficients[index]);
+        index += 1;
+    }
+
+    sum0 + sum1 + sum2 + sum3
 }
 
 #[cfg(target_arch = "x86_64")]

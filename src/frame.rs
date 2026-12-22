@@ -518,6 +518,16 @@ fn decode_lpc(
         coefficients[order - 1 - index] = read_signed(reader, precision)?;
     }
 
+    if order == 8 && shift >= 0 {
+        return decode_lpc_order8_unrolled(
+            reader,
+            block_size,
+            samples,
+            &coefficients[..8],
+            shift as u32,
+        );
+    }
+
     decode_residual_each(reader, block_size, order, |residual| {
         let start = samples.len() - order;
         let sum = lpc_dot(
@@ -541,6 +551,125 @@ fn decode_lpc(
             push_sample(samples, value as i64)
         }
     })
+}
+
+fn decode_lpc_order8_unrolled(
+    reader: &mut BitReader<'_>,
+    block_size: usize,
+    samples: &mut Vec<i32>,
+    coefficients: &[i32],
+    shift: u32,
+) -> Result<(), FlacError> {
+    let mut w0 = samples[0];
+    let mut w1 = samples[1];
+    let mut w2 = samples[2];
+    let mut w3 = samples[3];
+    let mut w4 = samples[4];
+    let mut w5 = samples[5];
+    let mut w6 = samples[6];
+    let mut w7 = samples[7];
+
+    macro_rules! reconstruct {
+        ($s0:expr, $s1:expr, $s2:expr, $s3:expr, $s4:expr, $s5:expr, $s6:expr, $s7:expr, $residual:expr) => {{
+            let p0 = i64::from($s0) * i64::from(coefficients[0]);
+            let p1 = i64::from($s1) * i64::from(coefficients[1]);
+            let p2 = i64::from($s2) * i64::from(coefficients[2]);
+            let p3 = i64::from($s3) * i64::from(coefficients[3]);
+            let p4 = i64::from($s4) * i64::from(coefficients[4]);
+            let p5 = i64::from($s5) * i64::from(coefficients[5]);
+            let p6 = i64::from($s6) * i64::from(coefficients[6]);
+            let p7 = i64::from($s7) * i64::from(coefficients[7]);
+            let sum = ((p0 + p1) + (p2 + p3)) + ((p4 + p5) + (p6 + p7));
+            let prediction = sum >> shift;
+            let value = prediction + $residual;
+            if value < i64::from(i32::MIN) || value > i64::from(i32::MAX) {
+                return Err(FlacError::InvalidSubframe);
+            }
+            value as i32
+        }};
+    }
+
+    let parameter_bits = match reader.read_bits(2)? {
+        0 => 4u32,
+        1 => 5u32,
+        _ => return Err(FlacError::InvalidResidual),
+    };
+    let partition_order = reader.read_bits(4)? as usize;
+    let partition_count = 1usize << partition_order;
+    if block_size % partition_count != 0 {
+        return Err(FlacError::InvalidResidual);
+    }
+
+    let partition_size = block_size / partition_count;
+    let escape = (1u32 << parameter_bits) - 1;
+    let mut pending = [0i64; 8];
+    let mut pending_count = 0usize;
+
+    for partition in 0..partition_count {
+        let sample_count = if partition == 0 {
+            if 8 > partition_size {
+                return Err(FlacError::InvalidResidual);
+            }
+            partition_size - 8
+        } else {
+            partition_size
+        };
+
+        let parameter = reader.read_bits(parameter_bits)?;
+        let mut raw_bits = 0u32;
+        let kind = if parameter == escape {
+            raw_bits = reader.read_bits(5)?;
+            if raw_bits == 0 { 0u8 } else { 1u8 }
+        } else {
+            2u8
+        };
+
+        for _ in 0..sample_count {
+            let residual = match kind {
+                0 => 0i64,
+                1 => i64::from(read_signed(reader, raw_bits)?),
+                _ => reader.read_rice_signed(parameter)?,
+            };
+            pending[pending_count] = residual;
+            pending_count += 1;
+
+            if pending_count == 8 {
+                let v0 = reconstruct!(w0, w1, w2, w3, w4, w5, w6, w7, pending[0]);
+                let v1 = reconstruct!(w1, w2, w3, w4, w5, w6, w7, v0, pending[1]);
+                let v2 = reconstruct!(w2, w3, w4, w5, w6, w7, v0, v1, pending[2]);
+                let v3 = reconstruct!(w3, w4, w5, w6, w7, v0, v1, v2, pending[3]);
+                let v4 = reconstruct!(w4, w5, w6, w7, v0, v1, v2, v3, pending[4]);
+                let v5 = reconstruct!(w5, w6, w7, v0, v1, v2, v3, v4, pending[5]);
+                let v6 = reconstruct!(w6, w7, v0, v1, v2, v3, v4, v5, pending[6]);
+                let v7 = reconstruct!(w7, v0, v1, v2, v3, v4, v5, v6, pending[7]);
+                samples.extend([v0, v1, v2, v3, v4, v5, v6, v7]);
+                w0 = v0;
+                w1 = v1;
+                w2 = v2;
+                w3 = v3;
+                w4 = v4;
+                w5 = v5;
+                w6 = v6;
+                w7 = v7;
+                pending_count = 0;
+            }
+        }
+    }
+
+    for &residual in pending.iter().take(pending_count) {
+        let value = reconstruct!(w0, w1, w2, w3, w4, w5, w6, w7, residual);
+        samples.push(value);
+        w0 = w1;
+        w1 = w2;
+        w2 = w3;
+        w3 = w4;
+        w4 = w5;
+        w5 = w6;
+        w6 = w7;
+        w7 = value;
+    }
+
+    Ok(())
 }
 
 fn decode_residual_each<F>(

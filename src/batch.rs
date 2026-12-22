@@ -7,6 +7,7 @@ use std::thread;
 
 use crate::DecodeError;
 use crate::Decoder;
+use crate::Md5Status;
 use crate::peak_amplitude;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -14,6 +15,7 @@ pub struct DecodeSummary {
     pub frames: u64,
     pub samples: u64,
     pub peak: i64,
+    pub md5: Md5Status,
 }
 
 pub fn decode_file(path: &Path) -> Result<DecodeSummary, DecodeError> {
@@ -24,6 +26,7 @@ pub fn decode_file(path: &Path) -> Result<DecodeSummary, DecodeError> {
         frames: 0,
         samples: 0,
         peak: 0,
+        md5: Md5Status::Missing,
     };
 
     while let Some(frame) = decoder.next_frame()? {
@@ -34,6 +37,7 @@ pub fn decode_file(path: &Path) -> Result<DecodeSummary, DecodeError> {
             .max(i64::from(peak_amplitude(frame.samples, features)));
     }
 
+    summary.md5 = decoder.md5_status();
     Ok(summary)
 }
 

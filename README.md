@@ -3,6 +3,8 @@
 pure performance (speed).
 
 ## usage
-`cargo run --release -- <file.flac>`
+```sh
+cargo run --release -- <file.flac>
+```
 
 Builds are cached with kache through `.cargo/config.toml`.

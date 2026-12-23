@@ -1,10 +1,17 @@
 # flade - fast flac decoder
-`flade` is a experimental flac decoder focused on
-pure performance (speed).
+`flade` is an experimental flac decoder focused on
+pure performance.
 
 ## usage
-```rust
-cargo run --release -- <file.flac>
+Run directly:
+
+```sh
+cargo run --release -- file.flac
 ```
 
-Builds are cached with kache through `.cargo/config.toml`.
+To build:
+```sh
+cargo build --release
+```
+
+Builds are cached with [kache](https://kunobi.ninja/kache) through `.cargo/config.toml`.

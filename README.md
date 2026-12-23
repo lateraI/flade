@@ -3,7 +3,7 @@
 pure performance (speed).
 
 ## usage
-```sh
+```rust
 cargo run --release -- <file.flac>
 ```
 

@@ -33,13 +33,19 @@ fn run() -> Result<(), Box<dyn Error>> {
 
         for (path, result) in paths.iter().zip(results) {
             match result {
-                Ok(summary) => println!(
-                    "{}: {} frame(s), {} sample(s), peak {}",
-                    path.display(),
-                    summary.frames,
-                    summary.samples,
-                    summary.peak
-                ),
+                Ok(summary) => {
+                    println!(
+                        "{}: {} frame(s), {} sample(s), peak {}, md5 {}",
+                        path.display(),
+                        summary.frames,
+                        summary.samples,
+                        summary.peak,
+                        summary.md5
+                    );
+                    if summary.md5.is_mismatch() {
+                        failures += 1;
+                    }
+                }
                 Err(error) => {
                     eprintln!("{}: {error}", path.display());
                     failures += 1;
@@ -105,10 +111,15 @@ fn run_single(path: &Path) -> Result<(), Box<dyn Error>> {
         peak = peak.max(peak_amplitude(frame.samples, features));
     }
 
+    let md5 = decoder.md5_status();
     println!(
-        "decoded {} frame(s), {} sample(s) per channel, peak {}",
-        frame_count, sample_count, peak
+        "decoded {} frame(s), {} sample(s) per channel, peak {}, md5 {}",
+        frame_count, sample_count, peak, md5
     );
+    if md5.is_mismatch() {
+        let error = io::Error::other("md5 mismatch");
+        return Err(error.into());
+    }
 
     Ok(())
 }
